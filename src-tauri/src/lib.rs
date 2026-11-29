@@ -3,9 +3,9 @@ mod platforms;
 
 use net::{ApiError, ContestDto, HttpState, PlatformStatsDto};
 use tauri::{
-    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Emitter, Manager, Runtime, State,
+    Emitter, Manager, PhysicalPosition, Runtime, State,
 };
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_notification::NotificationExt;
@@ -482,11 +482,22 @@ pub fn run() {
             let pin_item = CheckMenuItem::with_id(app, "pin_desktop", "Pin to Desktop", true, false, None::<&str>)?;
             let login_item = CheckMenuItem::with_id(app, "autostart", "Launch at Login", true, autostart_on, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
+            let move_tl = MenuItem::with_id(app, "move_tl", "Top-left", true, None::<&str>)?;
+            let move_tr = MenuItem::with_id(app, "move_tr", "Top-right", true, None::<&str>)?;
+            let move_bl = MenuItem::with_id(app, "move_bl", "Bottom-left", true, None::<&str>)?;
+            let move_br = MenuItem::with_id(app, "move_br", "Bottom-right", true, None::<&str>)?;
+            let move_c = MenuItem::with_id(app, "move_c", "Center", true, None::<&str>)?;
+            let move_sub = Submenu::with_items(
+                app,
+                "Move to",
+                true,
+                &[&move_tl, &move_tr, &move_bl, &move_br, &move_c],
+            )?;
             let quit = MenuItem::with_id(app, "quit", "Quit CP Companion", true, None::<&str>)?;
 
             let menu = Menu::with_items(
                 app,
-                &[&show_hide, &refresh, &pin_item, &login_item, &sep, &quit],
+                &[&show_hide, &refresh, &pin_item, &login_item, &move_sub, &sep, &quit],
             )?;
 
             let pin_clone = pin_item.clone();
@@ -545,6 +556,24 @@ pub fn run() {
                             let _ = al.enable();
                         } else {
                             let _ = al.disable();
+                        }
+                    }
+                    "move_tl" | "move_tr" | "move_bl" | "move_br" | "move_c" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            if let Ok(Some(mon)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
+                                let mp = mon.position();
+                                let ms = mon.size();
+                                let ws = win.outer_size().unwrap_or(tauri::PhysicalSize::new(360, 700));
+                                let pad = 24i32;
+                                let (x, y) = match event.id.as_ref() {
+                                    "move_tl" => (mp.x + pad, mp.y + pad + 28),
+                                    "move_tr" => (mp.x + ms.width as i32 - ws.width as i32 - pad, mp.y + pad + 28),
+                                    "move_bl" => (mp.x + pad, mp.y + ms.height as i32 - ws.height as i32 - pad),
+                                    "move_br" => (mp.x + ms.width as i32 - ws.width as i32 - pad, mp.y + ms.height as i32 - ws.height as i32 - pad),
+                                    _ => (mp.x + (ms.width as i32 - ws.width as i32) / 2, mp.y + (ms.height as i32 - ws.height as i32) / 2),
+                                };
+                                let _ = win.set_position(PhysicalPosition::new(x, y));
+                            }
                         }
                     }
                     "quit" => {

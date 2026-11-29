@@ -358,10 +358,26 @@ function App() {
       {showSettings && <Settings onClose={() => setShowSettings(false)} />}
 
       {/* ── Drag Handle / Header ──────────────────────────────────────────── */}
-      <div className="drag-handle" data-tauri-drag-region>
+      <div
+        className="drag-handle"
+        data-tauri-drag-region
+        onMouseDown={(e) => {
+          if (e.button === 0) {
+            getCurrentWindow().startDragging().catch(() => {});
+          }
+        }}
+      >
         <div className="widget-identity" data-tauri-drag-region>
-          <div className="widget-icon">⚡</div>
-          <span className="widget-name">CP Companion</span>
+          <div className="widget-icon" data-tauri-drag-region>⚡</div>
+          <span className="widget-name" data-tauri-drag-region>CP Companion</span>
+          <span
+            data-tauri-drag-region
+            title="Drag to move"
+            style={{
+              width: 24, height: 3, borderRadius: 99,
+              background: "rgba(255,255,255,0.22)", marginLeft: 4,
+            }}
+          />
           {streakSummary && (
             <span
               title={streakSummary.solvedToday ? "Solved today" : "Not solved yet, streak ends at midnight"}
