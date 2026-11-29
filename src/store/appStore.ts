@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  AppSettings, PlatformStats, Contest, Platform, WindowMode,
+  AppSettings, PlatformStats, Contest, Platform,
 } from "../types";
 import { emptyStats } from "../types";
 import { fetchCodeforcesStats } from "../services/codeforces";
@@ -25,7 +25,6 @@ interface AppState {
 
   setActivePlatform: (p: Platform) => void;
   updateSettings:    (s: Partial<AppSettings>) => void;
-  setWindowMode:     (mode: WindowMode) => Promise<void>;
   setPlatformStats:  (platform: Platform, stats: PlatformStats) => void;
   markNotificationsFired: (keys: string[]) => void;
   markContestOpened: (contestId: string) => void;
@@ -41,7 +40,6 @@ const DEFAULT_SETTINGS: AppSettings = {
   leetcodeUsername:    "",
   codechefUsername:    "",
   codeforcesHandle:    "",
-  windowMode:          "floating",
   theme:               "dark",
   opacity:             1.0,
   showHeatmap:         true,
@@ -83,16 +81,6 @@ export const useAppStore = create<AppState>()(
 
       updateSettings: (partial) =>
         set((s) => ({ settings: { ...s.settings, ...partial } })),
-
-      setWindowMode: async (mode) => {
-        const normalized: WindowMode = mode === "normal" ? "normal" : "floating";
-        try {
-          await invoke("apply_pin_mode", { mode: normalized });
-        } catch {
-          // Non-fatal outside Tauri runtime
-        }
-        set((s) => ({ settings: { ...s.settings, windowMode: normalized } }));
-      },
 
       setPlatformStats: (platform, stats) =>
         set((s) => ({
@@ -201,9 +189,6 @@ export const useAppStore = create<AppState>()(
         state.leetcode.isLoading = false;
         state.codechef.isLoading = false;
         state.codeforces.isLoading = false;
-        if (state.settings.windowMode !== "normal" && state.settings.windowMode !== "floating") {
-          state.settings.windowMode = "floating";
-        }
       },
     }
   )

@@ -8,12 +8,6 @@ export const PLATFORM_LABELS: Record<Platform, string> = {
   codeforces: "Codeforces",
 };
 
-// ─── Window Behavior ──────────────────────────────────────────────────────────
-
-/** "floating"  → always-on-top, appears above all app windows.
- *  "normal"    → standard application window behavior. */
-export type WindowMode = "floating" | "normal";
-
 // ─── Statistics ───────────────────────────────────────────────────────────────
 
 export interface PlatformStats {
@@ -96,9 +90,6 @@ export interface AppSettings {
   leetcodeUsername:   string;
   codechefUsername:   string;
   codeforcesHandle:   string;
-
-  // Window behavior
-  windowMode:         WindowMode;
 
   // Appearance
   theme:              Theme;

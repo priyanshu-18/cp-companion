@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { useAppStore } from "../store/appStore";
-import type { Platform, WindowMode, Theme, RefreshInterval } from "../types";
+import type { Platform, Theme, RefreshInterval } from "../types";
 import { fetchLeetCodeStats } from "../services/leetcode";
 import { fetchCodeChefStats } from "../services/codechef";
 import { fetchCodeforcesStats } from "../services/codeforces";
@@ -74,7 +74,7 @@ function ToggleRow({ label, sub, value, onChange }: {
 // ── Main Settings Component ───────────────────────────────────────────────────
 
 export default function Settings({ onClose }: Props) {
-  const { settings, updateSettings, setWindowMode, setPlatformStats, triggerRefresh } = useAppStore();
+  const { settings, updateSettings, setPlatformStats, triggerRefresh } = useAppStore();
   const [section, setSection] = useState<Section>("accounts");
   const [saved, setSaved] = useState(false);
   const [autostart, setAutostart] = useState(true);
@@ -107,10 +107,6 @@ export default function Settings({ onClose }: Props) {
     updateSettings(partial);
     setSaved(true);
     setTimeout(() => setSaved(false), 1500);
-  };
-
-  const handleWindowMode = async (mode: WindowMode) => {
-    await setWindowMode(mode);
   };
 
   // ── Account verify handlers ───────────────────────────────────────────────
@@ -269,29 +265,6 @@ export default function Settings({ onClose }: Props) {
 
   const renderBehavior = () => (
     <div className="s-section-body">
-      <div className="s-group">
-        <div className="s-group-title">Window Mode</div>
-
-        <div className="s-mode-cards">
-          <button
-            className={`s-mode-card ${settings.windowMode === "floating" ? "active" : ""}`}
-            onClick={() => handleWindowMode("floating")}
-          >
-            <span className="s-mode-icon">🪟</span>
-            <span className="s-mode-name">Floating</span>
-            <span className="s-mode-desc">Always above other windows</span>
-          </button>
-          <button
-            className={`s-mode-card ${settings.windowMode === "normal" ? "active" : ""}`}
-            onClick={() => handleWindowMode("normal")}
-          >
-            <span className="s-mode-icon">🖥</span>
-            <span className="s-mode-name">Normal</span>
-            <span className="s-mode-desc">Standard window behavior</span>
-          </button>
-        </div>
-      </div>
-
       <div className="s-group">
         <div className="s-group-title">Startup</div>
         <ToggleRow

@@ -25,19 +25,6 @@ mod macos_window {
         fn objc_msgSend();
     }
 
-    /// Set NSWindow.level  ── MAIN THREAD ONLY ──
-    /// -1 → kCGDesktopWindowLevel  (desktop-pinned, behind all apps)
-    ///  0 → kCGNormalWindowLevel   (normal application window)
-    ///  3 → kCGFloatingWindowLevel (always-on-top / floating)
-    pub unsafe fn set_level(ns_win: *mut c_void, level: i64) {
-        unsafe {
-            let sel = sel_registerName(b"setLevel:\0".as_ptr());
-            let f: unsafe extern "C" fn(*mut c_void, *const c_void, i64) =
-                std::mem::transmute(objc_msgSend as *const ());
-            f(ns_win, sel, level);
-        }
-    }
-
     /// Set NSWindowCollectionBehavior flags  ── MAIN THREAD ONLY ──
     /// Desktop-pinned: canJoinAllSpaces(1) | stationary(16) | ignoresCycle(64) = 81
     /// Floating:       0 (default / no special behavior)
@@ -81,31 +68,6 @@ where
 }
 
 // ── Tauri Commands ────────────────────────────────────────────────────────────
-
-#[tauri::command]
-async fn apply_pin_mode<R: Runtime>(
-    window: tauri::Window<R>,
-    mode: String,
-) -> Result<(), String> {
-    let is_floating = mode != "normal";
-    #[cfg(target_os = "macos")]
-    {
-        run_on_main(&window, move |w| {
-            w.set_always_on_top(is_floating).map_err(|e| e.to_string())?;
-            let ns_win = w.ns_window().map_err(|e| e.to_string())?;
-            unsafe {
-                // Floating: canJoinAllSpaces(1) | fullScreenAuxiliary(256) = 257; Normal: 0
-                macos_window::set_collection_behavior(ns_win, if is_floating { 1 | 256 } else { 0 });
-            }
-            Ok(())
-        })?;
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        window.set_always_on_top(is_floating).map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
 
 #[tauri::command]
 async fn minimize_window<R: Runtime>(window: tauri::Window<R>) {
@@ -235,7 +197,7 @@ async fn send_contest_notification<R: Runtime>(
 #[tauri::command]
 async fn briefly_show_alarm_window<R: Runtime>(window: tauri::Window<R>) -> Result<(), String> {
     let _ = window.show();
-    let _ = apply_pin_mode(window, "floating".to_string()).await;
+    let _ = window.set_always_on_top(true);
     Ok(())
 }
 
@@ -325,6 +287,21 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
+            // Always Float (always on top) and ensure window is visible at startup/login
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_always_on_top(true);
+                #[cfg(target_os = "macos")]
+                {
+                    let w_clone = win.clone();
+                    let _ = win.run_on_main_thread(move || {
+                        if let Ok(ns_win) = w_clone.ns_window() {
+                            unsafe { macos_window::set_collection_behavior(ns_win, 1 | 256); }
+                        }
+                    });
+                }
+                let _ = win.show();
+            }
+
             // Enable autostart by default on first run
             if let Ok(false) = app.autolaunch().is_enabled() {
                 let _ = app.autolaunch().enable();
@@ -406,7 +383,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            apply_pin_mode,
             minimize_window,
             close_window,
             get_window_bounds,

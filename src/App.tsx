@@ -14,7 +14,7 @@ import { computeStreak, toLocalDateKey } from "./utils/streak";
 function App() {
   const {
     settings, leetcode, codechef, codeforces,
-    contests, setActivePlatform, setWindowMode, triggerRefresh,
+    contests, setActivePlatform, triggerRefresh,
   } = useAppStore();
 
   const [showSettings, setShowSettings] = useState(false);
@@ -39,9 +39,6 @@ function App() {
           h: windowH ?? 700,
         }).catch(() => {});
       }
-      // 2. Apply stored window mode (normal / floating; migrate unknown -> floating)
-      const mode = settings.windowMode === "normal" ? "normal" : "floating";
-      setWindowMode(mode).catch(() => {});
     }, 150);
 
     // 3. Save position after a drag ends (debounced)
@@ -251,13 +248,6 @@ function App() {
     e.stopPropagation();
     invoke("minimize_window").catch(() => {});
   };
-  const handlePinToggle = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const next = settings.windowMode === "floating" ? "normal" : "floating";
-    if (next !== settings.windowMode) {
-      setWindowMode(next).catch(() => {});
-    }
-  };
 
   // ── Refresh ───────────────────────────────────────────────────────────────
   const handleRefresh = async () => {
@@ -368,12 +358,6 @@ function App() {
           </button>
           <button className="tl tl-close"   onClick={handleClose}    title="Close" />
           <button className="tl tl-min"     onClick={handleMinimize} title="Minimise" />
-          <button
-            className="tl tl-pin"
-            onClick={handlePinToggle}
-            title={settings.windowMode === "floating" ? "Switch to Normal mode" : "Switch to Floating mode"}
-            style={{ opacity: settings.windowMode === "normal" ? 0.5 : 1 }}
-          />
         </div>
       </div>
 
