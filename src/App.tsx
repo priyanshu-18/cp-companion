@@ -54,8 +54,9 @@ function App() {
 
     let moveSaveTimer: ReturnType<typeof setTimeout> | null = null;
     const win = getCurrentWindow();
+    const isWindows = navigator.userAgent.includes("Windows");
     const unlisteners = [
-      win.onFocusChanged(() => reapplyMode()),
+      ...(isWindows ? [win.onFocusChanged(() => reapplyMode())] : []),
       win.onMoved(() => {
         if (moveSaveTimer) clearTimeout(moveSaveTimer);
         moveSaveTimer = setTimeout(() => {
@@ -68,15 +69,19 @@ function App() {
       }),
       win.onResized(() => reapplyMode()),
     ];
-    window.addEventListener("focus", reapplyMode);
-    window.addEventListener("blur", reapplyMode);
+    if (isWindows) {
+      window.addEventListener("focus", reapplyMode);
+      window.addEventListener("blur", reapplyMode);
+    }
 
     return () => {
       clearTimeout(t);
       if (debounceTimer) clearTimeout(debounceTimer);
       if (moveSaveTimer) clearTimeout(moveSaveTimer);
-      window.removeEventListener("focus", reapplyMode);
-      window.removeEventListener("blur", reapplyMode);
+      if (isWindows) {
+        window.removeEventListener("focus", reapplyMode);
+        window.removeEventListener("blur", reapplyMode);
+      }
       unlisteners.forEach((p) => p.then((u) => u()).catch(() => {}));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -258,7 +263,6 @@ function App() {
   }, [settings.opacity]);
 
   // ── Window controls ───────────────────────────────────────────────────────
-  const handleDrag  = () => invoke("start_drag").catch(() => {});
   const handleClose = (e: React.MouseEvent) => {
     e.stopPropagation();
     // Save position + size before closing
@@ -354,8 +358,8 @@ function App() {
       {showSettings && <Settings onClose={() => setShowSettings(false)} />}
 
       {/* ── Drag Handle / Header ──────────────────────────────────────────── */}
-      <div className="drag-handle" data-tauri-drag-region onMouseDown={handleDrag}>
-        <div className="widget-identity">
+      <div className="drag-handle" data-tauri-drag-region>
+        <div className="widget-identity" data-tauri-drag-region>
           <div className="widget-icon">⚡</div>
           <span className="widget-name">CP Companion</span>
           {streakSummary && (
