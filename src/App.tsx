@@ -52,16 +52,19 @@ function App() {
       }, 150);
     };
 
+    let moveSaveTimer: ReturnType<typeof setTimeout> | null = null;
     const win = getCurrentWindow();
     const unlisteners = [
       win.onFocusChanged(() => reapplyMode()),
       win.onMoved(() => {
-        reapplyMode();
-        invoke<[number, number, number, number]>("get_window_bounds")
-          .then(([x, y, w, h]) =>
-            useAppStore.getState().updateSettings({ windowX: x, windowY: y, windowW: w, windowH: h })
-          )
-          .catch(() => {});
+        if (moveSaveTimer) clearTimeout(moveSaveTimer);
+        moveSaveTimer = setTimeout(() => {
+          invoke<[number, number, number, number]>("get_window_bounds")
+            .then(([x, y, w, h]) =>
+              useAppStore.getState().updateSettings({ windowX: x, windowY: y, windowW: w, windowH: h })
+            )
+            .catch(() => {});
+        }, 300);
       }),
       win.onResized(() => reapplyMode()),
     ];
@@ -71,6 +74,7 @@ function App() {
     return () => {
       clearTimeout(t);
       if (debounceTimer) clearTimeout(debounceTimer);
+      if (moveSaveTimer) clearTimeout(moveSaveTimer);
       window.removeEventListener("focus", reapplyMode);
       window.removeEventListener("blur", reapplyMode);
       unlisteners.forEach((p) => p.then((u) => u()).catch(() => {}));
