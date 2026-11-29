@@ -3,9 +3,9 @@ mod platforms;
 
 use net::{ApiError, ContestDto, HttpState, PlatformStatsDto};
 use tauri::{
-    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Emitter, Manager, PhysicalPosition, Runtime, State,
+    Emitter, Manager, Runtime, State,
 };
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_notification::NotificationExt;
@@ -49,22 +49,6 @@ mod macos_window {
             f(ns_win, sel, behavior);
         }
     }
-
-    /// Set NSWindow.movable and movableByWindowBackground  ── MAIN THREAD ONLY ──
-    pub unsafe fn set_movable(ns_win: *mut c_void, movable: bool) {
-        unsafe {
-            let val: i8 = if movable { 1 } else { 0 };
-            let sel1 = sel_registerName(b"setMovable:\0".as_ptr());
-            let f1: unsafe extern "C" fn(*mut c_void, *const c_void, i8) =
-                std::mem::transmute(objc_msgSend as *const ());
-            f1(ns_win, sel1, val);
-
-            let sel2 = sel_registerName(b"setMovableByWindowBackground:\0".as_ptr());
-            let f2: unsafe extern "C" fn(*mut c_void, *const c_void, i8) =
-                std::mem::transmute(objc_msgSend as *const ());
-            f2(ns_win, sel2, val);
-        }
-    }
 }
 
 // ── Windows: Win32 API ────────────────────────────────────────────────────────
@@ -93,7 +77,7 @@ mod win32_window {
         unsafe {
             let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
-                (style | WS_EX_TOOLWINDOW) & !(WS_EX_TOPMOST | WS_EX_NOACTIVATE));
+                (style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) & !WS_EX_TOPMOST);
             SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
@@ -147,22 +131,17 @@ async fn start_drag<R: Runtime>(window: tauri::Window<R>) {
 }
 
 #[cfg(target_os = "windows")]
-fn apply_windows_mode<R: Runtime>(window: &tauri::Window<R>, mode: &str) -> Result<(), String> {
+fn apply_windows_mode<R: Runtime>(window: &tauri::Window<R>, desktop: bool) -> Result<(), String> {
     let win_clone = window.clone();
-    let mode_owned = mode.to_string();
     window
         .run_on_main_thread(move || {
-            // Clear previous mode first
-            let _ = win_clone.set_always_on_top(false);
+            let _ = win_clone.set_always_on_top(!desktop);
             if let Ok(hwnd) = win_clone.hwnd() {
                 unsafe {
-                    match mode_owned.as_str() {
-                        "desktop" => win32_window::pin_to_desktop(hwnd.0 as isize),
-                        "floating" => {
-                            win32_window::set_floating(hwnd.0 as isize);
-                            let _ = win_clone.set_always_on_top(true);
-                        }
-                        _ => {}
+                    if desktop {
+                        win32_window::pin_to_desktop(hwnd.0 as isize);
+                    } else {
+                        win32_window::set_floating(hwnd.0 as isize);
                     }
                 }
             }
@@ -170,60 +149,70 @@ fn apply_windows_mode<R: Runtime>(window: &tauri::Window<R>, mode: &str) -> Resu
         .map_err(|e| e.to_string())
 }
 
+/// Apply native desktop-pinned mode (behind all app windows).
+///
+/// # Thread safety
+/// All AppKit (NSWindow) calls are dispatched to the macOS main thread via
+/// `run_on_main()`.  Without this, AppKit raises EXC_BREAKPOINT/SIGTRAP with
+/// "Must only be used from the main thread" because Tauri async commands run
+/// on tokio worker threads.
 #[tauri::command]
-async fn apply_pin_mode<R: Runtime>(
-    window: tauri::Window<R>,
-    mode: String,
-) -> Result<(), String> {
+async fn pin_to_desktop<R: Runtime>(window: tauri::Window<R>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let mode_owned = mode.clone();
-        run_on_main(&window, move |w| {
-            // Clear previous mode first so always-on-top and desktop-pin never conflict
+        run_on_main(&window, |w| {
+            // set_always_on_top touches AppKit — must also be on main thread.
             w.set_always_on_top(false).map_err(|e| e.to_string())?;
+
             let ns_win = w.ns_window().map_err(|e| e.to_string())?;
             unsafe {
-                macos_window::set_movable(ns_win, true);
-                match mode_owned.as_str() {
-                    "desktop" => {
-                        // kCGDesktopWindowLevel = -1, canJoinAllSpaces(1) | stationary(16) | ignoresCycle(64) = 81
-                        macos_window::set_level(ns_win, -1);
-                        macos_window::set_collection_behavior(ns_win, 81);
-                    }
-                    "floating" => {
-                        // set_always_on_top(true) first, then enforce NSFloatingWindowLevel(3)
-                        // and canJoinAllSpaces(1) | fullScreenAuxiliary(256) = 257
-                        w.set_always_on_top(true).map_err(|e| e.to_string())?;
-                        macos_window::set_level(ns_win, 3);
-                        macos_window::set_collection_behavior(ns_win, 1 | 256);
-                    }
-                    _ => {
-                        // Normal window
-                        macos_window::set_level(ns_win, 0);
-                        macos_window::set_collection_behavior(ns_win, 0);
-                    }
-                }
+                // kCGDesktopWindowLevel = -1: behind all app windows
+                macos_window::set_level(ns_win, -1);
+                // canJoinAllSpaces(1) | stationary(16) | ignoresCycle(64) = 81
+                macos_window::set_collection_behavior(ns_win, 81);
             }
+            eprintln!("[CP Companion] pin_to_desktop: NSWindow level -1 (desktop-pinned)");
             Ok(())
         })?;
     }
 
     #[cfg(target_os = "windows")]
     {
-        apply_windows_mode(&window, &mode)?;
+        apply_windows_mode(&window, true)?;
+        eprintln!("[CP Companion] pin_to_desktop: HWND_BOTTOM applied on main thread");
     }
 
     Ok(())
 }
 
-#[tauri::command]
-async fn pin_to_desktop<R: Runtime>(window: tauri::Window<R>) -> Result<(), String> {
-    apply_pin_mode(window, "desktop".to_string()).await
-}
-
+/// Restore floating always-on-top mode.
+///
+/// # Thread safety
+/// All AppKit (NSWindow) calls are dispatched to the macOS main thread.
 #[tauri::command]
 async fn set_floating_mode<R: Runtime>(window: tauri::Window<R>) -> Result<(), String> {
-    apply_pin_mode(window, "floating".to_string()).await
+    #[cfg(target_os = "macos")]
+    {
+        run_on_main(&window, |w| {
+            let ns_win = w.ns_window().map_err(|e| e.to_string())?;
+            unsafe {
+                macos_window::set_level(ns_win, 3); // kCGFloatingWindowLevel
+                macos_window::set_collection_behavior(ns_win, 0);
+            }
+            // set_always_on_top touches AppKit — must also be on main thread.
+            w.set_always_on_top(true).map_err(|e| e.to_string())?;
+            eprintln!("[CP Companion] set_floating_mode: NSWindow level 3 (floating)");
+            Ok(())
+        })?;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        apply_windows_mode(&window, false)?;
+        eprintln!("[CP Companion] set_floating_mode: HWND_TOPMOST applied on main thread");
+    }
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -256,30 +245,14 @@ async fn set_window_bounds<R: Runtime>(
     h: u32,
 ) -> Result<(), String> {
     use tauri::{PhysicalPosition, PhysicalSize};
-    // Clamp width/height to configured limits and keep window on-screen
+    // Clamp width/height to configured limits
     let w = w.clamp(300, 560);
     let h = h.clamp(480, 1000);
-    let mut cx = x;
-    let mut cy = y;
-    if let Ok(monitors) = window.available_monitors() {
-        let visible = monitors.iter().any(|m| {
-            let mp = m.position();
-            let ms = m.size();
-            cx + (w as i32) > mp.x + 40
-                && cx < mp.x + (ms.width as i32) - 40
-                && cy >= mp.y
-                && cy < mp.y + (ms.height as i32) - 40
-        });
-        if !visible {
-            cx = 60;
-            cy = 60;
-        }
-    }
     window
         .set_size(PhysicalSize::new(w, h))
         .map_err(|e| e.to_string())?;
     window
-        .set_position(PhysicalPosition::new(cx, cy))
+        .set_position(PhysicalPosition::new(x, y))
         .map_err(|e| e.to_string())
 }
 
@@ -411,11 +384,11 @@ fn open_contest_url<R: Runtime>(app: tauri::AppHandle<R>, url: String) -> Result
 #[tauri::command]
 fn open_support_link<R: Runtime>(app: tauri::AppHandle<R>, key: String) -> Result<(), String> {
     let url = match key.as_str() {
-        "githubRepo" => "https://github.com/priyanshu-18/cp-companion",
-        "githubSponsors" => "https://github.com/sponsors/priyanshu-18",
-        "kofi" => "https://ko-fi.com/impropriyanshu",
-        "reportBug" => "https://github.com/priyanshu-18/cp-companion",
-        "downloadLatest" => "https://github.com/priyanshu-18/cp-companion/releases/latest",
+        "githubRepo" => "https://github.com/OWNER/REPO",
+        "githubSponsors" => "https://github.com/sponsors/OWNER",
+        "kofi" => "https://ko-fi.com/OWNER",
+        "reportBug" => "https://github.com/OWNER/REPO/issues/new",
+        "downloadLatest" => "https://github.com/OWNER/REPO/releases/latest",
         _ => return Err("URL key not in allowlist".to_string()),
     };
     app.opener()
@@ -482,22 +455,11 @@ pub fn run() {
             let pin_item = CheckMenuItem::with_id(app, "pin_desktop", "Pin to Desktop", true, false, None::<&str>)?;
             let login_item = CheckMenuItem::with_id(app, "autostart", "Launch at Login", true, autostart_on, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let move_tl = MenuItem::with_id(app, "move_tl", "Top-left", true, None::<&str>)?;
-            let move_tr = MenuItem::with_id(app, "move_tr", "Top-right", true, None::<&str>)?;
-            let move_bl = MenuItem::with_id(app, "move_bl", "Bottom-left", true, None::<&str>)?;
-            let move_br = MenuItem::with_id(app, "move_br", "Bottom-right", true, None::<&str>)?;
-            let move_c = MenuItem::with_id(app, "move_c", "Center", true, None::<&str>)?;
-            let move_sub = Submenu::with_items(
-                app,
-                "Move to",
-                true,
-                &[&move_tl, &move_tr, &move_bl, &move_br, &move_c],
-            )?;
             let quit = MenuItem::with_id(app, "quit", "Quit CP Companion", true, None::<&str>)?;
 
             let menu = Menu::with_items(
                 app,
-                &[&show_hide, &refresh, &pin_item, &login_item, &move_sub, &sep, &quit],
+                &[&show_hide, &refresh, &pin_item, &login_item, &sep, &quit],
             )?;
 
             let pin_clone = pin_item.clone();
@@ -558,24 +520,6 @@ pub fn run() {
                             let _ = al.disable();
                         }
                     }
-                    "move_tl" | "move_tr" | "move_bl" | "move_br" | "move_c" => {
-                        if let Some(win) = app.get_webview_window("main") {
-                            if let Ok(Some(mon)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
-                                let mp = mon.position();
-                                let ms = mon.size();
-                                let ws = win.outer_size().unwrap_or(tauri::PhysicalSize::new(360, 700));
-                                let pad = 24i32;
-                                let (x, y) = match event.id.as_ref() {
-                                    "move_tl" => (mp.x + pad, mp.y + pad + 28),
-                                    "move_tr" => (mp.x + ms.width as i32 - ws.width as i32 - pad, mp.y + pad + 28),
-                                    "move_bl" => (mp.x + pad, mp.y + ms.height as i32 - ws.height as i32 - pad),
-                                    "move_br" => (mp.x + ms.width as i32 - ws.width as i32 - pad, mp.y + ms.height as i32 - ws.height as i32 - pad),
-                                    _ => (mp.x + (ms.width as i32 - ws.width as i32) / 2, mp.y + (ms.height as i32 - ws.height as i32) / 2),
-                                };
-                                let _ = win.set_position(PhysicalPosition::new(x, y));
-                            }
-                        }
-                    }
                     "quit" => {
                         app.exit(0);
                     }
@@ -587,7 +531,6 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             start_drag,
-            apply_pin_mode,
             pin_to_desktop,
             set_floating_mode,
             minimize_window,

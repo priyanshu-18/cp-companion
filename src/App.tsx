@@ -247,7 +247,7 @@ function App() {
   }, [settings.opacity]);
 
   // ── Window controls ───────────────────────────────────────────────────────
-  const handleDrag  = () => invoke("start_drag").catch(() => {});
+  const handleDrag = (e: { button: number }) => { if (e.button !== 0) return; getCurrentWindow().startDragging().catch(() => {}); };
   const handleClose = (e: React.MouseEvent) => {
     e.stopPropagation();
     // Save position + size before closing
