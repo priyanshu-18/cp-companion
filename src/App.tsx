@@ -52,36 +52,20 @@ function App() {
       }, 150);
     };
 
-    let moveSaveTimer: ReturnType<typeof setTimeout> | null = null;
     const win = getCurrentWindow();
-    const isWindows = navigator.userAgent.includes("Windows");
     const unlisteners = [
-      ...(isWindows ? [win.onFocusChanged(() => reapplyMode())] : []),
-      win.onMoved(() => {
-        if (moveSaveTimer) clearTimeout(moveSaveTimer);
-        moveSaveTimer = setTimeout(() => {
-          invoke<[number, number, number, number]>("get_window_bounds")
-            .then(([x, y, w, h]) =>
-              useAppStore.getState().updateSettings({ windowX: x, windowY: y, windowW: w, windowH: h })
-            )
-            .catch(() => {});
-        }, 300);
-      }),
+      win.onFocusChanged(() => reapplyMode()),
+      win.onMoved(() => reapplyMode()),
       win.onResized(() => reapplyMode()),
     ];
-    if (isWindows) {
-      window.addEventListener("focus", reapplyMode);
-      window.addEventListener("blur", reapplyMode);
-    }
+    window.addEventListener("focus", reapplyMode);
+    window.addEventListener("blur", reapplyMode);
 
     return () => {
       clearTimeout(t);
       if (debounceTimer) clearTimeout(debounceTimer);
-      if (moveSaveTimer) clearTimeout(moveSaveTimer);
-      if (isWindows) {
-        window.removeEventListener("focus", reapplyMode);
-        window.removeEventListener("blur", reapplyMode);
-      }
+      window.removeEventListener("focus", reapplyMode);
+      window.removeEventListener("blur", reapplyMode);
       unlisteners.forEach((p) => p.then((u) => u()).catch(() => {}));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -263,6 +247,7 @@ function App() {
   }, [settings.opacity]);
 
   // ── Window controls ───────────────────────────────────────────────────────
+  const handleDrag  = () => invoke("start_drag").catch(() => {});
   const handleClose = (e: React.MouseEvent) => {
     e.stopPropagation();
     // Save position + size before closing
@@ -358,26 +343,10 @@ function App() {
       {showSettings && <Settings onClose={() => setShowSettings(false)} />}
 
       {/* ── Drag Handle / Header ──────────────────────────────────────────── */}
-      <div
-        className="drag-handle"
-        data-tauri-drag-region
-        onMouseDown={(e) => {
-          if (e.button === 0) {
-            getCurrentWindow().startDragging().catch(() => {});
-          }
-        }}
-      >
-        <div className="widget-identity" data-tauri-drag-region>
-          <div className="widget-icon" data-tauri-drag-region>⚡</div>
-          <span className="widget-name" data-tauri-drag-region>CP Companion</span>
-          <span
-            data-tauri-drag-region
-            title="Drag to move"
-            style={{
-              width: 24, height: 3, borderRadius: 99,
-              background: "rgba(255,255,255,0.22)", marginLeft: 4,
-            }}
-          />
+      <div className="drag-handle" onMouseDown={handleDrag}>
+        <div className="widget-identity">
+          <div className="widget-icon">⚡</div>
+          <span className="widget-name">CP Companion</span>
           {streakSummary && (
             <span
               title={streakSummary.solvedToday ? "Solved today" : "Not solved yet, streak ends at midnight"}
