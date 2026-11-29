@@ -86,11 +86,7 @@ export const useAppStore = create<AppState>()(
 
       setWindowMode: async (mode) => {
         try {
-          if (mode === "desktop") {
-            await invoke("pin_to_desktop");
-          } else {
-            await invoke("set_floating_mode");
-          }
+          await invoke("apply_pin_mode", { mode });
         } catch {
           // Non-fatal outside Tauri runtime
         }

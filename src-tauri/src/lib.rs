@@ -131,17 +131,22 @@ async fn start_drag<R: Runtime>(window: tauri::Window<R>) {
 }
 
 #[cfg(target_os = "windows")]
-fn apply_windows_mode<R: Runtime>(window: &tauri::Window<R>, desktop: bool) -> Result<(), String> {
+fn apply_windows_mode<R: Runtime>(window: &tauri::Window<R>, mode: &str) -> Result<(), String> {
     let win_clone = window.clone();
+    let mode_owned = mode.to_string();
     window
         .run_on_main_thread(move || {
-            let _ = win_clone.set_always_on_top(!desktop);
+            // Clear previous mode first
+            let _ = win_clone.set_always_on_top(false);
             if let Ok(hwnd) = win_clone.hwnd() {
                 unsafe {
-                    if desktop {
-                        win32_window::pin_to_desktop(hwnd.0 as isize);
-                    } else {
-                        win32_window::set_floating(hwnd.0 as isize);
+                    match mode_owned.as_str() {
+                        "desktop" => win32_window::pin_to_desktop(hwnd.0 as isize),
+                        "floating" => {
+                            win32_window::set_floating(hwnd.0 as isize);
+                            let _ = win_clone.set_always_on_top(true);
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -149,70 +154,59 @@ fn apply_windows_mode<R: Runtime>(window: &tauri::Window<R>, desktop: bool) -> R
         .map_err(|e| e.to_string())
 }
 
-/// Apply native desktop-pinned mode (behind all app windows).
-///
-/// # Thread safety
-/// All AppKit (NSWindow) calls are dispatched to the macOS main thread via
-/// `run_on_main()`.  Without this, AppKit raises EXC_BREAKPOINT/SIGTRAP with
-/// "Must only be used from the main thread" because Tauri async commands run
-/// on tokio worker threads.
 #[tauri::command]
-async fn pin_to_desktop<R: Runtime>(window: tauri::Window<R>) -> Result<(), String> {
+async fn apply_pin_mode<R: Runtime>(
+    window: tauri::Window<R>,
+    mode: String,
+) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        run_on_main(&window, |w| {
-            // set_always_on_top touches AppKit — must also be on main thread.
+        let mode_owned = mode.clone();
+        run_on_main(&window, move |w| {
+            // Clear previous mode first so always-on-top and desktop-pin never conflict
             w.set_always_on_top(false).map_err(|e| e.to_string())?;
-
             let ns_win = w.ns_window().map_err(|e| e.to_string())?;
             unsafe {
-                // kCGDesktopWindowLevel = -1: behind all app windows
-                macos_window::set_level(ns_win, -1);
-                // canJoinAllSpaces(1) | stationary(16) | ignoresCycle(64) = 81
-                macos_window::set_collection_behavior(ns_win, 81);
+                match mode_owned.as_str() {
+                    "desktop" => {
+                        // kCGDesktopWindowLevel = -1, canJoinAllSpaces(1) | stationary(16) | ignoresCycle(64) = 81
+                        macos_window::set_level(ns_win, -1);
+                        macos_window::set_collection_behavior(ns_win, 81);
+                    }
+                    "floating" => {
+                        // set_always_on_top(true) first, then enforce NSFloatingWindowLevel(3)
+                        // and canJoinAllSpaces(1) | fullScreenAuxiliary(256) = 257
+                        w.set_always_on_top(true).map_err(|e| e.to_string())?;
+                        macos_window::set_level(ns_win, 3);
+                        macos_window::set_collection_behavior(ns_win, 1 | 256);
+                    }
+                    _ => {
+                        // Normal window
+                        macos_window::set_level(ns_win, 0);
+                        macos_window::set_collection_behavior(ns_win, 0);
+                    }
+                }
             }
-            eprintln!("[CP Companion] pin_to_desktop: NSWindow level -1 (desktop-pinned)");
             Ok(())
         })?;
     }
 
     #[cfg(target_os = "windows")]
     {
-        apply_windows_mode(&window, true)?;
-        eprintln!("[CP Companion] pin_to_desktop: HWND_BOTTOM applied on main thread");
+        apply_windows_mode(&window, &mode)?;
     }
 
     Ok(())
 }
 
-/// Restore floating always-on-top mode.
-///
-/// # Thread safety
-/// All AppKit (NSWindow) calls are dispatched to the macOS main thread.
+#[tauri::command]
+async fn pin_to_desktop<R: Runtime>(window: tauri::Window<R>) -> Result<(), String> {
+    apply_pin_mode(window, "desktop".to_string()).await
+}
+
 #[tauri::command]
 async fn set_floating_mode<R: Runtime>(window: tauri::Window<R>) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        run_on_main(&window, |w| {
-            let ns_win = w.ns_window().map_err(|e| e.to_string())?;
-            unsafe {
-                macos_window::set_level(ns_win, 3); // kCGFloatingWindowLevel
-                macos_window::set_collection_behavior(ns_win, 0);
-            }
-            // set_always_on_top touches AppKit — must also be on main thread.
-            w.set_always_on_top(true).map_err(|e| e.to_string())?;
-            eprintln!("[CP Companion] set_floating_mode: NSWindow level 3 (floating)");
-            Ok(())
-        })?;
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        apply_windows_mode(&window, false)?;
-        eprintln!("[CP Companion] set_floating_mode: HWND_TOPMOST applied on main thread");
-    }
-
-    Ok(())
+    apply_pin_mode(window, "floating".to_string()).await
 }
 
 #[tauri::command]
@@ -531,6 +525,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             start_drag,
+            apply_pin_mode,
             pin_to_desktop,
             set_floating_mode,
             minimize_window,
