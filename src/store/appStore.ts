@@ -85,12 +85,13 @@ export const useAppStore = create<AppState>()(
         set((s) => ({ settings: { ...s.settings, ...partial } })),
 
       setWindowMode: async (mode) => {
+        const normalized: WindowMode = mode === "normal" ? "normal" : "floating";
         try {
-          await invoke("apply_pin_mode", { mode });
+          await invoke("apply_pin_mode", { mode: normalized });
         } catch {
           // Non-fatal outside Tauri runtime
         }
-        set((s) => ({ settings: { ...s.settings, windowMode: mode } }));
+        set((s) => ({ settings: { ...s.settings, windowMode: normalized } }));
       },
 
       setPlatformStats: (platform, stats) =>
@@ -200,6 +201,9 @@ export const useAppStore = create<AppState>()(
         state.leetcode.isLoading = false;
         state.codechef.isLoading = false;
         state.codeforces.isLoading = false;
+        if (state.settings.windowMode !== "normal" && state.settings.windowMode !== "floating") {
+          state.settings.windowMode = "floating";
+        }
       },
     }
   )

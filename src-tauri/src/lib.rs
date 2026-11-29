@@ -51,49 +51,6 @@ mod macos_window {
     }
 }
 
-// ── Windows: Win32 API ────────────────────────────────────────────────────────
-#[cfg(target_os = "windows")]
-mod win32_window {
-    unsafe extern "system" {
-        fn SetWindowPos(
-            h_wnd: isize, h_wnd_insert_after: isize,
-            x: i32, y: i32, cx: i32, cy: i32, u_flags: u32,
-        ) -> i32;
-        fn GetWindowLongPtrW(h_wnd: isize, n_index: i32) -> isize;
-        fn SetWindowLongPtrW(h_wnd: isize, n_index: i32, dw_new_long: isize) -> isize;
-    }
-
-    const HWND_BOTTOM:      isize = 1;
-    const HWND_TOPMOST:     isize = -1;
-    const SWP_NOMOVE:        u32  = 0x0002;
-    const SWP_NOSIZE:        u32  = 0x0001;
-    const SWP_NOACTIVATE:    u32  = 0x0010;
-    const GWL_EXSTYLE:       i32  = -20;
-    const WS_EX_NOACTIVATE: isize = 0x08000000;
-    const WS_EX_TOOLWINDOW: isize = 0x00000080;
-    const WS_EX_TOPMOST:    isize = 0x00000008;
-
-    pub unsafe fn pin_to_desktop(hwnd: isize) {
-        unsafe {
-            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
-                (style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) & !WS_EX_TOPMOST);
-            SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
-    }
-
-    pub unsafe fn set_floating(hwnd: isize) {
-        unsafe {
-            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
-                (style & !(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)) | WS_EX_TOPMOST);
-            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
-    }
-}
-
 // ── Helper: run a fallible closure on the macOS main thread ──────────────────
 //
 // `window.run_on_main_thread()` requires a `FnOnce() -> ()` closure — it
@@ -126,92 +83,27 @@ where
 // ── Tauri Commands ────────────────────────────────────────────────────────────
 
 #[tauri::command]
-async fn start_drag<R: Runtime>(window: tauri::Window<R>) {
-    let _ = window.start_dragging();
-}
-
-#[cfg(target_os = "windows")]
-fn apply_windows_mode<R: Runtime>(window: &tauri::Window<R>, desktop: bool) -> Result<(), String> {
-    let win_clone = window.clone();
-    window
-        .run_on_main_thread(move || {
-            let _ = win_clone.set_always_on_top(!desktop);
-            if let Ok(hwnd) = win_clone.hwnd() {
-                unsafe {
-                    if desktop {
-                        win32_window::pin_to_desktop(hwnd.0 as isize);
-                    } else {
-                        win32_window::set_floating(hwnd.0 as isize);
-                    }
-                }
-            }
-        })
-        .map_err(|e| e.to_string())
-}
-
-/// Apply native desktop-pinned mode (behind all app windows).
-///
-/// # Thread safety
-/// All AppKit (NSWindow) calls are dispatched to the macOS main thread via
-/// `run_on_main()`.  Without this, AppKit raises EXC_BREAKPOINT/SIGTRAP with
-/// "Must only be used from the main thread" because Tauri async commands run
-/// on tokio worker threads.
-#[tauri::command]
-async fn pin_to_desktop<R: Runtime>(window: tauri::Window<R>) -> Result<(), String> {
+async fn apply_pin_mode<R: Runtime>(
+    window: tauri::Window<R>,
+    mode: String,
+) -> Result<(), String> {
+    let is_floating = mode != "normal";
     #[cfg(target_os = "macos")]
     {
-        run_on_main(&window, |w| {
-            // set_always_on_top touches AppKit — must also be on main thread.
-            w.set_always_on_top(false).map_err(|e| e.to_string())?;
-
+        run_on_main(&window, move |w| {
+            w.set_always_on_top(is_floating).map_err(|e| e.to_string())?;
             let ns_win = w.ns_window().map_err(|e| e.to_string())?;
             unsafe {
-                // kCGDesktopWindowLevel = -1: behind all app windows
-                macos_window::set_level(ns_win, -1);
-                // canJoinAllSpaces(1) | stationary(16) | ignoresCycle(64) = 81
-                macos_window::set_collection_behavior(ns_win, 81);
+                // Floating: canJoinAllSpaces(1) | fullScreenAuxiliary(256) = 257; Normal: 0
+                macos_window::set_collection_behavior(ns_win, if is_floating { 1 | 256 } else { 0 });
             }
-            eprintln!("[CP Companion] pin_to_desktop: NSWindow level -1 (desktop-pinned)");
             Ok(())
         })?;
     }
-
-    #[cfg(target_os = "windows")]
+    #[cfg(not(target_os = "macos"))]
     {
-        apply_windows_mode(&window, true)?;
-        eprintln!("[CP Companion] pin_to_desktop: HWND_BOTTOM applied on main thread");
+        window.set_always_on_top(is_floating).map_err(|e| e.to_string())?;
     }
-
-    Ok(())
-}
-
-/// Restore floating always-on-top mode.
-///
-/// # Thread safety
-/// All AppKit (NSWindow) calls are dispatched to the macOS main thread.
-#[tauri::command]
-async fn set_floating_mode<R: Runtime>(window: tauri::Window<R>) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        run_on_main(&window, |w| {
-            let ns_win = w.ns_window().map_err(|e| e.to_string())?;
-            unsafe {
-                macos_window::set_level(ns_win, 3); // kCGFloatingWindowLevel
-                macos_window::set_collection_behavior(ns_win, 0);
-            }
-            // set_always_on_top touches AppKit — must also be on main thread.
-            w.set_always_on_top(true).map_err(|e| e.to_string())?;
-            eprintln!("[CP Companion] set_floating_mode: NSWindow level 3 (floating)");
-            Ok(())
-        })?;
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        apply_windows_mode(&window, false)?;
-        eprintln!("[CP Companion] set_floating_mode: HWND_TOPMOST applied on main thread");
-    }
-
     Ok(())
 }
 
@@ -341,19 +233,9 @@ async fn send_contest_notification<R: Runtime>(
 }
 
 #[tauri::command]
-async fn briefly_show_alarm_window<R: Runtime>(
-    window: tauri::Window<R>,
-    restore_desktop: bool,
-) -> Result<(), String> {
+async fn briefly_show_alarm_window<R: Runtime>(window: tauri::Window<R>) -> Result<(), String> {
     let _ = window.show();
-    let _ = set_floating_mode(window.clone()).await;
-    let win_clone = window.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-        if restore_desktop {
-            let _ = pin_to_desktop(win_clone).await;
-        }
-    });
+    let _ = apply_pin_mode(window, "floating".to_string()).await;
     Ok(())
 }
 
@@ -452,17 +334,15 @@ pub fn run() {
             // Build menu bar tray icon
             let show_hide = MenuItem::with_id(app, "toggle_vis", "Show / Hide Widget", true, None::<&str>)?;
             let refresh = MenuItem::with_id(app, "refresh", "Refresh Now", true, None::<&str>)?;
-            let pin_item = CheckMenuItem::with_id(app, "pin_desktop", "Pin to Desktop", true, false, None::<&str>)?;
             let login_item = CheckMenuItem::with_id(app, "autostart", "Launch at Login", true, autostart_on, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(app, "quit", "Quit CP Companion", true, None::<&str>)?;
 
             let menu = Menu::with_items(
                 app,
-                &[&show_hide, &refresh, &pin_item, &login_item, &sep, &quit],
+                &[&show_hide, &refresh, &login_item, &sep, &quit],
             )?;
 
-            let pin_clone = pin_item.clone();
             let login_clone = login_item.clone();
 
             let mut tray_builder = TrayIconBuilder::new()
@@ -507,10 +387,6 @@ pub fn run() {
                     "refresh" => {
                         let _ = app.emit("tray-refresh", ());
                     }
-                    "pin_desktop" => {
-                        let pinned = pin_clone.is_checked().unwrap_or(false);
-                        let _ = app.emit("tray-set-mode", if pinned { "desktop" } else { "floating" });
-                    }
                     "autostart" => {
                         let enabled = login_clone.is_checked().unwrap_or(true);
                         let al = app.autolaunch();
@@ -530,9 +406,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            start_drag,
-            pin_to_desktop,
-            set_floating_mode,
+            apply_pin_mode,
             minimize_window,
             close_window,
             get_window_bounds,

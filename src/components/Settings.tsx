@@ -282,19 +282,14 @@ export default function Settings({ onClose }: Props) {
             <span className="s-mode-desc">Always above other windows</span>
           </button>
           <button
-            className={`s-mode-card ${settings.windowMode === "desktop" ? "active" : ""}`}
-            onClick={() => handleWindowMode("desktop")}
+            className={`s-mode-card ${settings.windowMode === "normal" ? "active" : ""}`}
+            onClick={() => handleWindowMode("normal")}
           >
             <span className="s-mode-icon">🖥</span>
-            <span className="s-mode-name">Desktop</span>
-            <span className="s-mode-desc">Pinned below app windows</span>
+            <span className="s-mode-name">Normal</span>
+            <span className="s-mode-desc">Standard window behavior</span>
           </button>
         </div>
-
-        <p className="s-hint" style={{ marginTop: 10 }}>
-          <b>Desktop mode</b> places the widget on the wallpaper layer.
-          App windows appear on top of it, like the macOS Clock widget.
-        </p>
       </div>
 
       <div className="s-group">

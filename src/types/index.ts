@@ -11,8 +11,8 @@ export const PLATFORM_LABELS: Record<Platform, string> = {
 // ─── Window Behavior ──────────────────────────────────────────────────────────
 
 /** "floating"  → always-on-top, appears above all app windows.
- *  "desktop"   → native desktop-layer, sits below all app windows like a macOS widget. */
-export type WindowMode = "floating" | "desktop";
+ *  "normal"    → standard application window behavior. */
+export type WindowMode = "floating" | "normal";
 
 // ─── Statistics ───────────────────────────────────────────────────────────────
 

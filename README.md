@@ -58,7 +58,7 @@ CP Companion is built with **Tauri 2** (Rust) and **React + TypeScript**. The Ru
 ## Known limitations
 
 - **CodeChef has no public API.** I read the public profile page, so it can break if CodeChef changes its site.
-- **Windows is lightly tested.** In pin-to-desktop mode, Win+D may hide the widget.
+- **Windows is lightly tested.**
 - **LeetCode's calendar uses UTC days**, so late-night submissions in some time zones can land on a different day.
 - **Unsigned app warnings** on first launch (see above).
 

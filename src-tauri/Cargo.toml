@@ -1,6 +1,6 @@
 [package]
 name = "cp-companion"
-version = "0.1.1"
+version = "0.1.2"
 license = "GPL-3.0-only"
 description = "A lightweight desktop widget for competitive programmers"
 authors = ["Priyanshu Pandey"]

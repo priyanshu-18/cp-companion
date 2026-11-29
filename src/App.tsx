@@ -39,34 +39,29 @@ function App() {
           h: windowH ?? 700,
         }).catch(() => {});
       }
-      // 2. Apply stored window mode (floating / desktop)
-      setWindowMode(settings.windowMode).catch(() => {});
+      // 2. Apply stored window mode (normal / floating; migrate unknown -> floating)
+      const mode = settings.windowMode === "normal" ? "normal" : "floating";
+      setWindowMode(mode).catch(() => {});
     }, 150);
-    // 3. Re-apply saved window mode on focus, blur, moved, and display/resize (debounced)
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    const reapplyMode = () => {
-      if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => {
-        const mode = useAppStore.getState().settings.windowMode;
-        setWindowMode(mode).catch(() => {});
-      }, 150);
-    };
 
+    // 3. Save position after a drag ends (debounced)
+    let moveSaveTimer: ReturnType<typeof setTimeout> | null = null;
     const win = getCurrentWindow();
-    const unlisteners = [
-      win.onFocusChanged(() => reapplyMode()),
-      win.onMoved(() => reapplyMode()),
-      win.onResized(() => reapplyMode()),
-    ];
-    window.addEventListener("focus", reapplyMode);
-    window.addEventListener("blur", reapplyMode);
+    const unlistenMoved = win.onMoved(() => {
+      if (moveSaveTimer) clearTimeout(moveSaveTimer);
+      moveSaveTimer = setTimeout(() => {
+        invoke<[number, number, number, number]>("get_window_bounds")
+          .then(([x, y, w, h]) =>
+            useAppStore.getState().updateSettings({ windowX: x, windowY: y, windowW: w, windowH: h })
+          )
+          .catch(() => {});
+      }, 300);
+    });
 
     return () => {
       clearTimeout(t);
-      if (debounceTimer) clearTimeout(debounceTimer);
-      window.removeEventListener("focus", reapplyMode);
-      window.removeEventListener("blur", reapplyMode);
-      unlisteners.forEach((p) => p.then((u) => u()).catch(() => {}));
+      if (moveSaveTimer) clearTimeout(moveSaveTimer);
+      unlistenMoved.then((u) => u()).catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -80,12 +75,8 @@ function App() {
     const unlistenRefresh = listen("tray-refresh", () => {
       triggerRefresh({ bypassCooldown: true }).catch(() => {});
     });
-    const unlistenMode = listen<"desktop" | "floating">("tray-set-mode", (e) => {
-      setWindowMode(e.payload).catch(() => {});
-    });
     return () => {
       unlistenRefresh.then((f) => f()).catch(() => {});
-      unlistenMode.then((f) => f()).catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -144,9 +135,7 @@ function App() {
           }).catch(() => {});
 
           if (isAlarm) {
-            invoke("briefly_show_alarm_window", {
-              restoreDesktop: s.windowMode === "desktop",
-            }).catch(() => {});
+            invoke("briefly_show_alarm_window").catch(() => {});
           }
         }
       }
@@ -264,8 +253,10 @@ function App() {
   };
   const handlePinToggle = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const next = settings.windowMode === "floating" ? "desktop" : "floating";
-    setWindowMode(next).catch(() => {});
+    const next = settings.windowMode === "floating" ? "normal" : "floating";
+    if (next !== settings.windowMode) {
+      setWindowMode(next).catch(() => {});
+    }
   };
 
   // ── Refresh ───────────────────────────────────────────────────────────────
@@ -380,8 +371,8 @@ function App() {
           <button
             className="tl tl-pin"
             onClick={handlePinToggle}
-            title={settings.windowMode === "floating" ? "Switch to Desktop mode" : "Switch to Floating mode"}
-            style={{ opacity: settings.windowMode === "desktop" ? 0.5 : 1 }}
+            title={settings.windowMode === "floating" ? "Switch to Normal mode" : "Switch to Floating mode"}
+            style={{ opacity: settings.windowMode === "normal" ? 0.5 : 1 }}
           />
         </div>
       </div>
