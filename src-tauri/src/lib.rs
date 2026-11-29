@@ -49,6 +49,22 @@ mod macos_window {
             f(ns_win, sel, behavior);
         }
     }
+
+    /// Set NSWindow.movable and movableByWindowBackground  ── MAIN THREAD ONLY ──
+    pub unsafe fn set_movable(ns_win: *mut c_void, movable: bool) {
+        unsafe {
+            let val: i8 = if movable { 1 } else { 0 };
+            let sel1 = sel_registerName(b"setMovable:\0".as_ptr());
+            let f1: unsafe extern "C" fn(*mut c_void, *const c_void, i8) =
+                std::mem::transmute(objc_msgSend as *const ());
+            f1(ns_win, sel1, val);
+
+            let sel2 = sel_registerName(b"setMovableByWindowBackground:\0".as_ptr());
+            let f2: unsafe extern "C" fn(*mut c_void, *const c_void, i8) =
+                std::mem::transmute(objc_msgSend as *const ());
+            f2(ns_win, sel2, val);
+        }
+    }
 }
 
 // ── Windows: Win32 API ────────────────────────────────────────────────────────
@@ -77,7 +93,7 @@ mod win32_window {
         unsafe {
             let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
-                (style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) & !WS_EX_TOPMOST);
+                (style | WS_EX_TOOLWINDOW) & !(WS_EX_TOPMOST | WS_EX_NOACTIVATE));
             SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
@@ -167,6 +183,7 @@ async fn apply_pin_mode<R: Runtime>(
             w.set_always_on_top(false).map_err(|e| e.to_string())?;
             let ns_win = w.ns_window().map_err(|e| e.to_string())?;
             unsafe {
+                macos_window::set_movable(ns_win, true);
                 match mode_owned.as_str() {
                     "desktop" => {
                         // kCGDesktopWindowLevel = -1, canJoinAllSpaces(1) | stationary(16) | ignoresCycle(64) = 81
@@ -239,14 +256,30 @@ async fn set_window_bounds<R: Runtime>(
     h: u32,
 ) -> Result<(), String> {
     use tauri::{PhysicalPosition, PhysicalSize};
-    // Clamp width/height to configured limits
+    // Clamp width/height to configured limits and keep window on-screen
     let w = w.clamp(300, 560);
     let h = h.clamp(480, 1000);
+    let mut cx = x;
+    let mut cy = y;
+    if let Ok(monitors) = window.available_monitors() {
+        let visible = monitors.iter().any(|m| {
+            let mp = m.position();
+            let ms = m.size();
+            cx + (w as i32) > mp.x + 40
+                && cx < mp.x + (ms.width as i32) - 40
+                && cy >= mp.y
+                && cy < mp.y + (ms.height as i32) - 40
+        });
+        if !visible {
+            cx = 60;
+            cy = 60;
+        }
+    }
     window
         .set_size(PhysicalSize::new(w, h))
         .map_err(|e| e.to_string())?;
     window
-        .set_position(PhysicalPosition::new(x, y))
+        .set_position(PhysicalPosition::new(cx, cy))
         .map_err(|e| e.to_string())
 }
 

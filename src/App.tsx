@@ -55,7 +55,14 @@ function App() {
     const win = getCurrentWindow();
     const unlisteners = [
       win.onFocusChanged(() => reapplyMode()),
-      win.onMoved(() => reapplyMode()),
+      win.onMoved(() => {
+        reapplyMode();
+        invoke<[number, number, number, number]>("get_window_bounds")
+          .then(([x, y, w, h]) =>
+            useAppStore.getState().updateSettings({ windowX: x, windowY: y, windowW: w, windowH: h })
+          )
+          .catch(() => {});
+      }),
       win.onResized(() => reapplyMode()),
     ];
     window.addEventListener("focus", reapplyMode);
@@ -343,7 +350,7 @@ function App() {
       {showSettings && <Settings onClose={() => setShowSettings(false)} />}
 
       {/* ── Drag Handle / Header ──────────────────────────────────────────── */}
-      <div className="drag-handle" onMouseDown={handleDrag}>
+      <div className="drag-handle" data-tauri-drag-region onMouseDown={handleDrag}>
         <div className="widget-identity">
           <div className="widget-icon">⚡</div>
           <span className="widget-name">CP Companion</span>
